@@ -18,7 +18,7 @@
 ## 3. Integration
 
 - [x] 3.1 Reset wp-env to the demo store (destroy, start, `npm run seed`), then run `composer lint`, `composer analyse`, `composer test` and `npm run test:e2e` and verify all four pass
-- [ ] 3.2 Run `openspec validate harden-stock-forecast --strict`, push the branch, open a pull request and verify every CI job is green
+- [x] 3.2 Run `openspec validate harden-stock-forecast --strict`, push the branch, open a pull request and verify every CI job is green
 
 ## Workflow follow-up
 
