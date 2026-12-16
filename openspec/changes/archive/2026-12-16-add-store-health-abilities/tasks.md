@@ -32,7 +32,7 @@
 
 - [x] 5.1 Add a Playwright test that runs both abilities through the Abilities REST API as an administrator (success) and as a customer (permission error), and verify it passes against wp-env
 - [x] 5.2 Add a Playwright test that connects to the MCP Adapter default server as an administrator and verify both abilities are discovered and execute successfully
-- [ ] 5.3 Add a GitHub Actions workflow running PHPCS, PHPStan, PHPUnit (HPOS on and off) and Playwright, and verify it is green on a pull request
+- [x] 5.3 Add a GitHub Actions workflow running PHPCS, PHPStan, PHPUnit (HPOS on and off) and Playwright, and verify it is green on a pull request
 - [x] 5.4 Record a short demo of an AI agent answering "What needs attention in my store?" through MCP and verify it is linked from the README
 
 ## Workflow follow-up
