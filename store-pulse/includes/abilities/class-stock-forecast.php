@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace StorePulse\Abilities;
 
+use Automattic\WooCommerce\Utilities\FeaturesUtil;
 use WC_Product;
 use WP_Error;
 
@@ -42,7 +43,7 @@ final class Stock_Forecast extends Abstract_Ability {
 	 * {@inheritDoc}
 	 */
 	protected function get_description(): string {
-		return __( 'Lists stock-managed WooCommerce products and variations that will run out of stock within a horizon (14 days by default), based on average daily units sold in processing and completed orders over a recent window (30 days by default). Returns the items that run out soonest first with their stock, sales velocity, estimated days of stock left and an admin link. Read-only. Products with no sales in the window are skipped, and refunds are not deducted from sales. Needs WooCommerce Analytics data.', 'store-pulse' );
+		return __( 'Lists stock-managed WooCommerce products and variations that will run out of stock within a horizon (14 days by default), based on average daily units sold in processing and completed orders over a recent window (30 days by default). Returns the items that run out soonest first with their stock, sales velocity, estimated days of stock left and an admin link. Read-only. Products with no sales in the window are skipped, and refunds are not deducted from sales. Needs WooCommerce Analytics to be turned on and to hold sales data.', 'store-pulse' );
 	}
 
 	/**
@@ -142,6 +143,14 @@ final class Stock_Forecast extends Abstract_Ability {
 	 * @return array<string, mixed>|WP_Error
 	 */
 	protected function run( array $input ) {
+		if ( ! $this->is_analytics_enabled() ) {
+			return new WP_Error(
+				'store_pulse_analytics_disabled',
+				__( 'WooCommerce Analytics is turned off, so new sales are not recorded and stock cannot be forecast. Turn on Analytics under WooCommerce > Settings > Advanced > Features, then run the forecast again. If orders were placed while it was off, import them under Analytics > Settings > Import historical data.', 'store-pulse' ),
+				array( 'status' => 409 )
+			);
+		}
+
 		if ( ! $this->has_analytics_data() ) {
 			return new WP_Error(
 				'store_pulse_analytics_data_missing',
@@ -189,6 +198,22 @@ final class Stock_Forecast extends Abstract_Ability {
 			'products'       => array_slice( $products, 0, $input['limit'] ),
 			'total_matching' => count( $products ),
 		);
+	}
+
+	/**
+	 * Whether WooCommerce Analytics is turned on.
+	 *
+	 * While it is off, WooCommerce does not record new orders in the Analytics
+	 * tables but keeps the old rows, so a forecast would rest on stale sales.
+	 */
+	private function is_analytics_enabled(): bool {
+		if ( ! FeaturesUtil::feature_is_enabled( 'analytics' ) ) {
+			return false;
+		}
+
+		// WooCommerce 10.9 leaves this switch out of the feature check above, yet turns Analytics off for it.
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Reads WooCommerce's own filter.
+		return ! apply_filters( 'woocommerce_admin_disabled', false );
 	}
 
 	/**

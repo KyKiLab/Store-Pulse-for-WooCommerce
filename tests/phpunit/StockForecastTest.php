@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace StorePulse\Tests;
 
 use WP_Error;
+use WP_REST_Request;
 
 /**
  * @covers \StorePulse\Abilities\Stock_Forecast
@@ -435,5 +436,73 @@ final class StockForecastTest extends TestCase {
 			),
 			$this->run_ability()
 		);
+	}
+
+	public function test_analytics_turned_off_is_a_clear_error_even_with_old_sales_data(): void {
+		$product = $this->create_product( 1 );
+		$this->create_sale( $product, 30 );
+
+		// The sales data is there, so the forecast works while Analytics is on.
+		$this->assertSame( array( $product->get_id() ), $this->ids( $this->run_ability() ) );
+
+		update_option( 'woocommerce_analytics_enabled', 'no' );
+
+		$result = $this->run_ability();
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'store_pulse_analytics_disabled', $result->get_error_code() );
+		$this->assertSame( 409, $result->get_error_data()['status'] );
+		$this->assertStringContainsString( 'WooCommerce Analytics is turned off', $result->get_error_message() );
+		$this->assertStringContainsString( 'WooCommerce > Settings > Advanced > Features', $result->get_error_message() );
+		$this->assertStringContainsString( 'Import historical data', $result->get_error_message() );
+	}
+
+	public function test_analytics_turned_off_is_reported_before_missing_sales_data(): void {
+		global $wpdb;
+
+		$this->assertSame( '0', $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}wc_order_product_lookup" ) );
+
+		update_option( 'woocommerce_analytics_enabled', 'no' );
+
+		$result = $this->run_ability();
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'store_pulse_analytics_disabled', $result->get_error_code() );
+	}
+
+	public function test_analytics_turned_off_is_http_409_over_rest(): void {
+		$this->create_sale( $this->create_product( 1 ), 30 );
+		update_option( 'woocommerce_analytics_enabled', 'no' );
+
+		$response = rest_get_server()->dispatch( new WP_REST_Request( 'GET', '/wp-abilities/v1/abilities/store-pulse/stock-forecast/run' ) );
+		$data     = $response->get_data();
+
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'store_pulse_analytics_disabled', $data['code'] );
+		$this->assertStringContainsString( 'Turn on Analytics', $data['message'] );
+	}
+
+	public function test_turning_analytics_back_on_restores_the_forecast(): void {
+		$product = $this->create_product( 1 );
+		$this->create_sale( $product, 30 );
+
+		update_option( 'woocommerce_analytics_enabled', 'no' );
+		$this->assertInstanceOf( WP_Error::class, $this->run_ability() );
+
+		update_option( 'woocommerce_analytics_enabled', 'yes' );
+
+		$this->assertSame( array( $product->get_id() ), $this->ids( $this->run_ability() ) );
+	}
+
+	public function test_analytics_disabled_by_the_woocommerce_admin_filter_is_the_same_error(): void {
+		$this->create_sale( $this->create_product( 1 ), 30 );
+
+		// Sites can switch the WooCommerce Admin features, Analytics included, off in code.
+		add_filter( 'woocommerce_admin_disabled', '__return_true' );
+
+		$result = $this->run_ability();
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'store_pulse_analytics_disabled', $result->get_error_code() );
 	}
 }
