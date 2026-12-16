@@ -1,0 +1,8 @@
+.DS_Store
+/node_modules/
+/vendor/
+/.wp-env.override.json
+/.phpunit.result.cache
+/tests/e2e/.auth/
+/test-results/
+/playwright-report/

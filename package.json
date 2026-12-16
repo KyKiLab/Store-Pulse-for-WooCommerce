@@ -1,0 +1,18 @@
+{
+	"name": "store-pulse",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Development tooling for the Store Pulse for WooCommerce plugin.",
+	"license": "GPL-2.0-or-later",
+	"scripts": {
+		"env:start": "wp-env start",
+		"env:stop": "wp-env stop",
+		"env:destroy": "wp-env destroy",
+		"seed": "wp-env run cli -- wp eval \"require WP_CONTENT_DIR . '/store-pulse-repo/tests/e2e/seed.php';\"",
+		"test:e2e": "playwright test"
+	},
+	"devDependencies": {
+		"@playwright/test": "^1.66.0",
+		"@wordpress/env": "^12.3.0"
+	}
+}

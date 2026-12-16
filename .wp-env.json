@@ -1,0 +1,21 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/wp-env.json",
+	"core": "WordPress/WordPress#7.0-branch",
+	"phpVersion": "8.3",
+	"testsEnvironment": false,
+	"mappings": {
+		"wp-content/plugins/woocommerce": "https://downloads.wordpress.org/plugin/woocommerce.latest-stable.zip",
+		"wp-content/plugins/mcp-adapter": "https://github.com/WordPress/mcp-adapter/releases/latest/download/mcp-adapter.zip",
+		"wp-content/plugins/store-pulse": "./store-pulse",
+		"wp-content/store-pulse-repo": "."
+	},
+	"config": {
+		"WP_DEBUG": true,
+		"WP_DEBUG_LOG": true,
+		"WP_DEBUG_DISPLAY": false,
+		"SCRIPT_DEBUG": false
+	},
+	"lifecycleScripts": {
+		"afterStart": "wp-env run cli wp plugin activate woocommerce mcp-adapter store-pulse && wp-env run cli wp plugin is-active woocommerce && wp-env run cli wp plugin is-active store-pulse"
+	}
+}

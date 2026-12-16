@@ -1,0 +1,53 @@
+{
+	"name": "kykilab/store-pulse",
+	"description": "Development tooling for the Store Pulse for WooCommerce plugin.",
+	"type": "project",
+	"license": "GPL-2.0-or-later",
+	"require": {
+		"php": ">=8.1"
+	},
+	"require-dev": {
+		"dealerdirect/phpcodesniffer-composer-installer": "^1.0",
+		"php-stubs/woocommerce-stubs": "^10.0 || ^11.0",
+		"php-stubs/wordpress-stubs": "^7.0",
+		"phpcompatibility/phpcompatibility-wp": "^2.1",
+		"phpstan/extension-installer": "^1.4",
+		"phpstan/phpstan": "^2.1",
+		"phpunit/phpunit": "^9.6",
+		"szepeviktor/phpstan-wordpress": "^2.0",
+		"wp-coding-standards/wpcs": "^3.1",
+		"yoast/phpunit-polyfills": "^4.0"
+	},
+	"config": {
+		"allow-plugins": {
+			"dealerdirect/phpcodesniffer-composer-installer": true,
+			"phpstan/extension-installer": true
+		},
+		"platform": {
+			"php": "8.1.99"
+		},
+		"sort-packages": true
+	},
+	"scripts": {
+		"lint": "phpcs",
+		"lint:fix": "phpcbf",
+		"analyse": "phpstan analyse --memory-limit=1G",
+		"test": [
+			"@test:hpos",
+			"@test:legacy",
+			"@test:no-woocommerce"
+		],
+		"test:hpos": "npx wp-env run cli --env-cwd=wp-content/store-pulse-repo -- env STORE_PULSE_HPOS=1 vendor/bin/phpunit",
+		"test:legacy": "npx wp-env run cli --env-cwd=wp-content/store-pulse-repo -- env STORE_PULSE_HPOS=0 vendor/bin/phpunit",
+		"test:no-woocommerce": "npx wp-env run cli --env-cwd=wp-content/store-pulse-repo -- env STORE_PULSE_SKIP_WOOCOMMERCE=1 vendor/bin/phpunit --testsuite without-woocommerce"
+	},
+	"scripts-descriptions": {
+		"lint": "Check the code against the WordPress Coding Standards.",
+		"lint:fix": "Fix coding standard violations automatically where possible.",
+		"analyse": "Run PHPStan static analysis.",
+		"test": "Run every PHPUnit suite inside wp-env (needs `npx wp-env start`).",
+		"test:hpos": "Run PHPUnit with HPOS order storage.",
+		"test:legacy": "Run PHPUnit with legacy (posts) order storage.",
+		"test:no-woocommerce": "Run the PHPUnit suite that covers a site without WooCommerce."
+	}
+}
