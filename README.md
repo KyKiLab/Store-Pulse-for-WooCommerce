@@ -252,8 +252,9 @@ Result with no input, from the demo store described under [Development](#develop
 }
 ```
 
-**Requirement: WooCommerce Analytics data.** The forecast reads sales from the WooCommerce Analytics tables, which keeps it fast on large catalogues. This has two consequences:
+**Requirement: WooCommerce Analytics, turned on and holding data.** The forecast reads sales from the WooCommerce Analytics tables, which keeps it fast on large catalogues: on a test store with 5,000 products, 12,500 variations and 25,000 orders in the window, a forecast takes about half a second. This has three consequences:
 
+- If WooCommerce Analytics is turned off, the ability fails with the error `store_pulse_analytics_disabled` (HTTP 409) instead of returning a forecast. While Analytics is off, WooCommerce stops recording new orders in those tables but keeps the old rows, so a forecast would rest on stale sales. To fix it, tick **WooCommerce > Settings > Advanced > Features > WooCommerce Analytics** (named "Analytics" in WooCommerce 10.9) and save. Orders placed while Analytics was off can stay missing; if there were any, also run **Analytics > Settings > Import historical data**.
 - If Analytics has never imported this store's orders, the ability fails with the error `store_pulse_analytics_data_missing` (HTTP 409) instead of returning an empty forecast. To fix it, go to **Analytics > Settings > Import historical data**, start the import and wait for it to finish.
 - WooCommerce imports new orders into Analytics in the background. Under **Analytics > Settings**, the import can run "Scheduled (recommended)" or "Immediately". With scheduled imports, the most recent orders may not be counted yet.
 

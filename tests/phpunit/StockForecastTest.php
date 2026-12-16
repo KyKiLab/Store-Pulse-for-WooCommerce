@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace StorePulse\Tests;
 
 use WP_Error;
+use WP_REST_Request;
 
 /**
  * @covers \StorePulse\Abilities\Stock_Forecast
@@ -435,5 +436,199 @@ final class StockForecastTest extends TestCase {
 			),
 			$this->run_ability()
 		);
+	}
+
+	public function test_analytics_turned_off_is_a_clear_error_even_with_old_sales_data(): void {
+		$product = $this->create_product( 1 );
+		$this->create_sale( $product, 30 );
+
+		// The sales data is there, so the forecast works while Analytics is on.
+		$this->assertSame( array( $product->get_id() ), $this->ids( $this->run_ability() ) );
+
+		update_option( 'woocommerce_analytics_enabled', 'no' );
+
+		$result = $this->run_ability();
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'store_pulse_analytics_disabled', $result->get_error_code() );
+		$this->assertSame( 409, $result->get_error_data()['status'] );
+		$this->assertStringContainsString( 'WooCommerce Analytics is turned off', $result->get_error_message() );
+		$this->assertStringContainsString( 'WooCommerce > Settings > Advanced > Features', $result->get_error_message() );
+		$this->assertStringContainsString( 'Import historical data', $result->get_error_message() );
+	}
+
+	public function test_analytics_turned_off_is_reported_before_missing_sales_data(): void {
+		global $wpdb;
+
+		$this->assertSame( '0', $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->prefix}wc_order_product_lookup" ) );
+
+		update_option( 'woocommerce_analytics_enabled', 'no' );
+
+		$result = $this->run_ability();
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'store_pulse_analytics_disabled', $result->get_error_code() );
+	}
+
+	public function test_analytics_turned_off_is_http_409_over_rest(): void {
+		$this->create_sale( $this->create_product( 1 ), 30 );
+		update_option( 'woocommerce_analytics_enabled', 'no' );
+
+		$response = rest_get_server()->dispatch( new WP_REST_Request( 'GET', '/wp-abilities/v1/abilities/store-pulse/stock-forecast/run' ) );
+		$data     = $response->get_data();
+
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'store_pulse_analytics_disabled', $data['code'] );
+		$this->assertStringContainsString( 'Turn on Analytics', $data['message'] );
+	}
+
+	public function test_turning_analytics_back_on_restores_the_forecast(): void {
+		$product = $this->create_product( 1 );
+		$this->create_sale( $product, 30 );
+
+		update_option( 'woocommerce_analytics_enabled', 'no' );
+		$this->assertInstanceOf( WP_Error::class, $this->run_ability() );
+
+		update_option( 'woocommerce_analytics_enabled', 'yes' );
+
+		$this->assertSame( array( $product->get_id() ), $this->ids( $this->run_ability() ) );
+	}
+
+	public function test_analytics_disabled_by_the_woocommerce_admin_filter_is_the_same_error(): void {
+		$this->create_sale( $this->create_product( 1 ), 30 );
+
+		// Sites can switch the WooCommerce Admin features, Analytics included, off in code.
+		add_filter( 'woocommerce_admin_disabled', '__return_true' );
+
+		$result = $this->run_ability();
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'store_pulse_analytics_disabled', $result->get_error_code() );
+	}
+
+	public function test_variable_product_with_both_kinds_of_variation(): void {
+		$hoodie = $this->create_variable_product(
+			array(
+				's' => 3.0,
+				'm' => null,
+				'l' => null,
+			),
+			12.0
+		);
+		$this->create_sale( $hoodie['variations']['s'], 30 );
+		$this->create_sale( $hoodie['variations']['m'], 20 );
+		$this->create_sale( $hoodie['variations']['l'], 40 );
+
+		$result = $this->run_ability();
+
+		// Small manages its own 3 units; medium and large draw on the parent's 12.
+		$this->assertSame( array( $hoodie['variations']['s']->get_id(), $hoodie['parent']->get_id() ), $this->ids( $result ) );
+
+		$small = $this->item( $result, $hoodie['variations']['s']->get_id() );
+		$this->assertSame( $hoodie['parent']->get_id(), $small['parent_id'] );
+		$this->assertSame( 3.0, $small['stock_quantity'] );
+		$this->assertSame( 1.0, $small['avg_daily_sales'] );
+		$this->assertSame( 3.0, $small['days_left'] );
+
+		$parent = $this->item( $result, $hoodie['parent']->get_id() );
+		$this->assertSame( 12.0, $parent['stock_quantity'] );
+		$this->assertSame( 2.0, $parent['avg_daily_sales'] );
+		$this->assertSame( 6.0, $parent['days_left'] );
+	}
+
+	public function test_variations_of_a_trashed_product_are_skipped(): void {
+		$own = $this->create_variable_product( array( 's' => 1.0 ) );
+		$this->create_sale( $own['variations']['s'], 30 );
+
+		$shared = $this->create_variable_product( array( 'm' => null ), 1.0 );
+		$this->create_sale( $shared['variations']['m'], 30 );
+
+		$kept = $this->create_product( 1 );
+		$this->create_sale( $kept, 30 );
+
+		wp_trash_post( $own['parent']->get_id() );
+		wp_trash_post( $shared['parent']->get_id() );
+
+		$this->assertSame( array( $kept->get_id() ), $this->ids( $this->run_ability() ) );
+	}
+
+	public function test_variation_is_skipped_when_only_its_parent_is_in_the_trash(): void {
+		global $wpdb;
+
+		$hoodie = $this->create_variable_product( array( 's' => 1.0 ) );
+		$this->create_sale( $hoodie['variations']['s'], 30 );
+
+		// Leave the variation as it is and move only the parent row to the trash.
+		$wpdb->update( $wpdb->posts, array( 'post_status' => 'trash' ), array( 'ID' => $hoodie['parent']->get_id() ) );
+		clean_post_cache( $hoodie['parent']->get_id() );
+
+		$this->assertSame( 'publish', get_post_status( $hoodie['variations']['s']->get_id() ) );
+		$this->assertSame( array(), $this->ids( $this->run_ability() ) );
+	}
+
+	public function test_permanently_deleted_product_is_skipped(): void {
+		$deleted = $this->create_product( 1 );
+		$this->create_sale( $deleted, 30 );
+		wp_delete_post( $deleted->get_id(), true );
+
+		$kept = $this->create_product( 1 );
+		$this->create_sale( $kept, 30 );
+
+		$this->assertSame( array( $kept->get_id() ), $this->ids( $this->run_ability() ) );
+	}
+
+	public function test_stock_written_straight_to_product_meta_is_used(): void {
+		global $wpdb;
+
+		$product = $this->create_product( 100 );
+		$this->create_sale( $product, 30 );
+
+		// 100 units at 1 a day is outside the horizon.
+		$this->assertSame( array(), $this->ids( $this->run_ability() ) );
+
+		// An integration writes the stock without going through WooCommerce, so the product lookup table keeps the old value.
+		update_post_meta( $product->get_id(), '_stock', '5' );
+		$this->assertSame( '100', $wpdb->get_var( $wpdb->prepare( "SELECT stock_quantity FROM {$wpdb->prefix}wc_product_meta_lookup WHERE product_id = %d", $product->get_id() ) ) );
+
+		$item = $this->item( $this->run_ability(), $product->get_id() );
+
+		$this->assertSame( 5.0, $item['stock_quantity'] );
+		$this->assertSame( 5.0, $item['days_left'] );
+	}
+
+	public function test_duplicate_stock_meta_rows_do_not_count_sales_twice(): void {
+		$product = $this->create_product( 10 );
+		$this->create_sale( $product, 30 );
+
+		// Imports and migrations can leave a product with repeated meta rows.
+		add_post_meta( $product->get_id(), '_stock', '10' );
+		add_post_meta( $product->get_id(), '_manage_stock', 'yes' );
+		$this->assertCount( 2, get_post_meta( $product->get_id(), '_stock', false ) );
+
+		$result = $this->run_ability();
+
+		$this->assertSame( 1, $result['total_matching'] );
+		$this->assertSame( 1.0, $this->item( $result, $product->get_id() )['avg_daily_sales'] );
+		$this->assertSame( 10.0, $this->item( $result, $product->get_id() )['days_left'] );
+	}
+
+	public function test_product_objects_are_loaded_only_for_returned_items(): void {
+		for ( $stock = 1; $stock <= 6; $stock++ ) {
+			$this->create_sale( $this->create_product( $stock ), 30 );
+		}
+
+		$loads   = 0;
+		$counter = static function () use ( &$loads ): void {
+			++$loads;
+		};
+		add_action( 'woocommerce_product_read', $counter );
+
+		$result = $this->run_ability( array( 'limit' => 2 ) );
+
+		remove_action( 'woocommerce_product_read', $counter );
+
+		$this->assertSame( 6, $result['total_matching'] );
+		$this->assertCount( 2, $result['products'] );
+		$this->assertSame( 2, $loads, 'Only the two returned products should be loaded, each once.' );
 	}
 }
