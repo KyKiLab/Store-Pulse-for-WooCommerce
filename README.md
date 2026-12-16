@@ -1,5 +1,7 @@
 # Store Pulse for WooCommerce
 
+[![CI](https://github.com/KyKiLab/Store-Pulse-for-WooCommerce/actions/workflows/ci.yml/badge.svg)](https://github.com/KyKiLab/Store-Pulse-for-WooCommerce/actions/workflows/ci.yml)
+
 Store Pulse answers one question for a WooCommerce store: **what needs attention right now?**
 
 It adds read-only, business-level abilities to the WordPress [Abilities API](https://developer.wordpress.org/apis/abilities-api/), so an AI agent can ask for the answer directly instead of pulling raw order and product lists and analysing them in the prompt.
@@ -306,6 +308,17 @@ The local MCP endpoint is `http://localhost:8888/wp-json/mcp/mcp-adapter-default
 
 The same checks run in GitHub Actions on every pull request.
 
+## How this was built
+
+Store Pulse was built spec-first with [OpenSpec](https://github.com/Fission-AI/OpenSpec). Every change starts as a proposal, specs, a design and a task list, and those are reviewed before any code is written.
+
+- The current specs are in [openspec/specs/store-health/](openspec/specs/store-health/).
+- The first change is archived, with its proposal, design and tasks, in [openspec/changes/archive/2026-12-16-add-store-health-abilities/](openspec/changes/archive/2026-12-16-add-store-health-abilities/). Its code landed in [pull request #1](https://github.com/KyKiLab/Store-Pulse-for-WooCommerce/pull/1).
+- The code was written with AI coding agents (Claude) and reviewed by the author.
+- Every pull request must pass PHPCS (WordPress Coding Standards), PHPStan level 8, PHPUnit on both order storage modes and Playwright.
+
+Built by [Kate Kulikova](https://katekulikova.dev).
+
 ## License
 
-GPL-2.0-or-later.
+GPL-2.0-or-later. The full text is in [LICENSE](LICENSE).
