@@ -159,44 +159,11 @@ final class Stock_Forecast extends Abstract_Ability {
 			);
 		}
 
-		$window_days = $input['window_days'];
-		$products    = array();
-
-		foreach ( $this->get_units_by_stock_owner( $window_days ) as $product_id => $units ) {
-			$product = wc_get_product( $product_id );
-
-			if ( ! $product instanceof WC_Product || $this->is_trashed( $product ) ) {
-				continue;
-			}
-
-			$stock     = (float) $product->get_stock_quantity();
-			$avg_daily = $units / $window_days;
-			$days_left = $stock > 0 ? round( $stock / $avg_daily, 1 ) : 0.0;
-
-			if ( $days_left > $input['horizon_days'] ) {
-				continue;
-			}
-
-			$products[] = array(
-				'product_id'      => $product->get_id(),
-				'parent_id'       => $product->get_parent_id(),
-				'sku'             => $product->get_sku(),
-				'name'            => $product->get_name(),
-				'stock_quantity'  => $stock,
-				'avg_daily_sales' => round( $avg_daily, 2 ),
-				'days_left'       => $days_left,
-				'edit_url'        => admin_url( 'post.php?post=' . ( $product->get_parent_id() ? $product->get_parent_id() : $product->get_id() ) . '&action=edit' ),
-			);
-		}
-
-		usort(
-			$products,
-			static fn( array $a, array $b ): int => array( $a['days_left'], $b['avg_daily_sales'], $a['product_id'] ) <=> array( $b['days_left'], $a['avg_daily_sales'], $b['product_id'] )
-		);
+		$matches = $this->get_matches( $input['window_days'], $input['horizon_days'] );
 
 		return array(
-			'products'       => array_slice( $products, 0, $input['limit'] ),
-			'total_matching' => count( $products ),
+			'products'       => $this->describe( array_slice( $matches, 0, $input['limit'] ) ),
+			'total_matching' => count( $matches ),
 		);
 	}
 
@@ -230,70 +197,290 @@ final class Stock_Forecast extends Abstract_Ability {
 	}
 
 	/**
-	 * Returns units sold in the window, keyed by the ID of the product that owns the stock.
+	 * Returns every stock owner that runs out within the horizon, the one that runs out soonest first.
 	 *
-	 * One grouped query over the Analytics lookup tables keeps this storage-agnostic
-	 * and fast. Refund rows are left out, so refunds are not deducted. A variation
-	 * whose stock is managed by its parent counts towards the parent's stock.
+	 * Works on plain stored values only, so the cost does not depend on how many
+	 * products match: no product object is built here.
+	 *
+	 * @param int $window_days  Number of past days of sales.
+	 * @param int $horizon_days Largest number of days left to include.
+	 * @return list<array{product_id: int, stock_quantity: float, avg_daily_sales: float, days_left: float}>
+	 */
+	private function get_matches( int $window_days, int $horizon_days ): array {
+		// WooCommerce treats no product as stock-managed while the store-wide setting is off.
+		if ( 'yes' !== get_option( 'woocommerce_manage_stock' ) ) {
+			return array();
+		}
+
+		$matches = array();
+
+		foreach ( $this->get_stock_owners( $window_days ) as $product_id => $owner ) {
+			$stock     = $owner['stock'];
+			$avg_daily = $owner['units'] / $window_days;
+			$days_left = $stock > 0 ? round( $stock / $avg_daily, 1 ) : 0.0;
+
+			if ( $days_left > $horizon_days ) {
+				continue;
+			}
+
+			$matches[] = array(
+				'product_id'      => $product_id,
+				'stock_quantity'  => $stock,
+				'avg_daily_sales' => round( $avg_daily, 2 ),
+				'days_left'       => $days_left,
+			);
+		}
+
+		usort(
+			$matches,
+			static fn( array $a, array $b ): int => array( $a['days_left'], $b['avg_daily_sales'], $a['product_id'] ) <=> array( $b['days_left'], $a['avg_daily_sales'], $b['product_id'] )
+		);
+
+		return $matches;
+	}
+
+	/**
+	 * Returns units sold in the window and current stock, keyed by the ID of the product that owns the stock.
+	 *
+	 * Follows the rules of WC_Product: an item owns its stock when it manages
+	 * stock itself; a variation that does not shares the stock of a parent that
+	 * does, and its units count towards the parent. Items that manage no stock,
+	 * and owners in the trash, are left out.
 	 *
 	 * @param int $window_days Number of past days to aggregate.
-	 * @return array<int, int> Units sold keyed by product or variation ID.
+	 * @return array<int, array{units: int, stock: float}>
 	 */
-	private function get_units_by_stock_owner( int $window_days ): array {
+	private function get_stock_owners( int $window_days ): array {
+		$items = $this->get_sold_items( $window_days );
+
+		$parent_ids = array();
+		foreach ( $items as $item ) {
+			if ( $item['parent'] > 0 ) {
+				$parent_ids[ $item['parent'] ] = true;
+			}
+		}
+		$parents = $this->get_products( array_keys( $parent_ids ) );
+
+		$owners = array();
+
+		foreach ( $items as $item_id => $item ) {
+			$parent = $parents[ $item['parent'] ] ?? null;
+
+			if ( 'product_variation' === $item['type'] && ( null === $parent || 'product' !== $parent['type'] ) ) {
+				continue; // WooCommerce does not load a variation without a parent product.
+			}
+
+			if ( $item['manages_stock'] ) {
+				$owner_id = $item_id;
+				$owner    = $item;
+			} elseif ( 'product_variation' === $item['type'] && $parent['manages_stock'] ) {
+				$owner_id = $item['parent'];
+				$owner    = $parent;
+			} else {
+				continue;
+			}
+
+			if ( 'trash' === $owner['status'] || $this->is_trashed_post( $owner['parent'], $parents ) ) {
+				continue;
+			}
+
+			$owners[ $owner_id ] = array(
+				'units' => ( $owners[ $owner_id ]['units'] ?? 0 ) + $item['units'],
+				'stock' => $owner['stock'],
+			);
+		}
+
+		return $owners;
+	}
+
+	/**
+	 * Returns the products and variations sold in the window with the stored values the forecast needs.
+	 *
+	 * One query: units are grouped over the Analytics lookup tables, which keeps
+	 * this independent of the order storage mode, then joined to the product
+	 * rows. Refund rows are left out, so refunds are not deducted.
+	 *
+	 * @param int $window_days Number of past days to aggregate.
+	 * @return array<int, array{type: string, status: string, parent: int, manages_stock: bool, stock: float, units: int}>
+	 */
+	private function get_sold_items( int $window_days ): array {
 		global $wpdb;
 
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery -- Aggregates WooCommerce Analytics tables that have no API; results must be live.
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				'SELECT IF( lookup.variation_id > 0, lookup.variation_id, lookup.product_id ) AS item_id, SUM( lookup.product_qty ) AS units
-				FROM %i AS lookup
-				INNER JOIN %i AS stats ON stats.order_id = lookup.order_id
-				WHERE stats.parent_id = 0
-					AND stats.status IN ( %s, %s )
-					AND stats.date_created_gmt >= %s
-				GROUP BY item_id
-				HAVING units > 0',
+				'SELECT sold.item_id AS id, sold.units, item.post_type, item.post_status, item.post_parent,
+					manage.meta_id AS manage_meta_id, manage.meta_value AS manage_stock,
+					stock.meta_id AS stock_meta_id, stock.meta_value AS stock
+				FROM (
+					SELECT IF( lookup.variation_id > 0, lookup.variation_id, lookup.product_id ) AS item_id, SUM( lookup.product_qty ) AS units
+					FROM %i AS lookup
+					INNER JOIN %i AS stats ON stats.order_id = lookup.order_id
+					WHERE stats.parent_id = 0
+						AND stats.status IN ( %s, %s )
+						AND stats.date_created_gmt >= %s
+					GROUP BY item_id
+					HAVING units > 0
+				) AS sold
+				INNER JOIN %i AS item ON item.ID = sold.item_id
+				LEFT JOIN %i AS manage ON manage.post_id = item.ID AND manage.meta_key = %s
+				LEFT JOIN %i AS stock ON stock.post_id = item.ID AND stock.meta_key = %s
+				WHERE item.post_type IN ( %s, %s )',
 				$wpdb->prefix . 'wc_order_product_lookup',
 				$wpdb->prefix . 'wc_order_stats',
 				self::SALE_STATUSES[0],
 				self::SALE_STATUSES[1],
-				gmdate( 'Y-m-d H:i:s', time() - $window_days * DAY_IN_SECONDS )
-			)
+				gmdate( 'Y-m-d H:i:s', time() - $window_days * DAY_IN_SECONDS ),
+				$wpdb->posts,
+				$wpdb->postmeta,
+				'_manage_stock',
+				$wpdb->postmeta,
+				'_stock',
+				'product',
+				'product_variation'
+			),
+			ARRAY_A
 		);
 
-		$sold = array();
-		foreach ( $rows as $row ) {
-			$sold[ (int) $row->item_id ] = (int) $row->units;
-		}
-
-		// Load all sold products with two queries instead of two per product.
-		_prime_post_caches( array_keys( $sold ) );
-
-		$units_by_owner = array();
-		foreach ( $sold as $item_id => $units ) {
-			$item = wc_get_product( $item_id );
-
-			if ( ! $item instanceof WC_Product || ! $item->managing_stock() ) {
-				continue;
-			}
-
-			$owner_id                    = $item->get_stock_managed_by_id();
-			$units_by_owner[ $owner_id ] = ( $units_by_owner[ $owner_id ] ?? 0 ) + $units;
-		}
-
-		return $units_by_owner;
+		return $this->collapse_product_rows( $rows );
 	}
 
 	/**
-	 * Whether the product, or the parent of a variation, is in the trash.
+	 * Returns the stored values the forecast needs for the given posts.
 	 *
-	 * @param WC_Product $product Product to check.
+	 * Used for the parents of sold items: a parent can own the stock of its
+	 * variations, and a parent in the trash hides its children.
+	 *
+	 * @param int[] $ids Post IDs.
+	 * @return array<int, array{type: string, status: string, parent: int, manages_stock: bool, stock: float, units: int}>
 	 */
-	private function is_trashed( WC_Product $product ): bool {
-		if ( 'trash' === $product->get_status() ) {
-			return true;
+	private function get_products( array $ids ): array {
+		global $wpdb;
+
+		$rows = array();
+
+		foreach ( array_chunk( $ids, 5000 ) as $chunk ) {
+			$placeholders = implode( ', ', array_fill( 0, count( $chunk ), '%d' ) );
+
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber -- Bulk read of stored product values that would otherwise cost one product object each; the interpolated part is a list of %d placeholders.
+			$chunk_rows = $wpdb->get_results(
+				$wpdb->prepare(
+					"SELECT item.ID AS id, 0 AS units, item.post_type, item.post_status, item.post_parent,
+						manage.meta_id AS manage_meta_id, manage.meta_value AS manage_stock,
+						stock.meta_id AS stock_meta_id, stock.meta_value AS stock
+					FROM %i AS item
+					LEFT JOIN %i AS manage ON manage.post_id = item.ID AND manage.meta_key = %s
+					LEFT JOIN %i AS stock ON stock.post_id = item.ID AND stock.meta_key = %s
+					WHERE item.ID IN ( {$placeholders} )",
+					array_merge( array( $wpdb->posts, $wpdb->postmeta, '_manage_stock', $wpdb->postmeta, '_stock' ), $chunk )
+				),
+				ARRAY_A
+			);
+			// phpcs:enable
+
+			$rows = array_merge( $rows, (array) $chunk_rows );
 		}
 
-		return $product->get_parent_id() > 0 && 'trash' === get_post_status( $product->get_parent_id() );
+		return $this->collapse_product_rows( $rows );
+	}
+
+	/**
+	 * Turns query rows into one entry per post, read the way WC_Product reads them.
+	 *
+	 * A post with repeated meta rows comes back as several rows. WordPress hands
+	 * WooCommerce the oldest row of a repeated key, so the lowest meta ID wins here too.
+	 *
+	 * @param array<int, array<string, mixed>>|null $rows Rows with id, units, post_type, post_status, post_parent and both meta values.
+	 * @return array<int, array{type: string, status: string, parent: int, manages_stock: bool, stock: float, units: int}>
+	 */
+	private function collapse_product_rows( ?array $rows ): array {
+		$products = array();
+		$meta_ids = array();
+
+		foreach ( (array) $rows as $row ) {
+			$id = (int) $row['id'];
+
+			if ( ! isset( $products[ $id ] ) ) {
+				$products[ $id ] = array(
+					'type'          => (string) $row['post_type'],
+					'status'        => (string) $row['post_status'],
+					'parent'        => (int) $row['post_parent'],
+					'manages_stock' => false,
+					'stock'         => 0.0,
+					'units'         => (int) $row['units'],
+				);
+				$meta_ids[ $id ] = array(
+					'manage' => PHP_INT_MAX,
+					'stock'  => PHP_INT_MAX,
+				);
+			}
+
+			if ( null !== $row['manage_meta_id'] && (int) $row['manage_meta_id'] < $meta_ids[ $id ]['manage'] ) {
+				$meta_ids[ $id ]['manage']        = (int) $row['manage_meta_id'];
+				$products[ $id ]['manages_stock'] = wc_string_to_bool( (string) $row['manage_stock'] );
+			}
+
+			if ( null !== $row['stock_meta_id'] && (int) $row['stock_meta_id'] < $meta_ids[ $id ]['stock'] ) {
+				$meta_ids[ $id ]['stock'] = (int) $row['stock_meta_id'];
+				$products[ $id ]['stock'] = '' === (string) $row['stock'] ? 0.0 : (float) wc_stock_amount( $row['stock'] );
+			}
+		}
+
+		return $products;
+	}
+
+	/**
+	 * Whether a post is in the trash.
+	 *
+	 * @param int                               $post_id Post ID; 0 means there is no such post.
+	 * @param array<int, array{status: string}> $known   Posts whose status is already loaded.
+	 */
+	private function is_trashed_post( int $post_id, array $known ): bool {
+		if ( $post_id <= 0 ) {
+			return false;
+		}
+
+		return 'trash' === ( $known[ $post_id ]['status'] ?? get_post_status( $post_id ) );
+	}
+
+	/**
+	 * Builds the result items for one page of matches.
+	 *
+	 * The only place a product object is built: each returned product once,
+	 * for its SKU, name and parent.
+	 *
+	 * @param list<array{product_id: int, stock_quantity: float, avg_daily_sales: float, days_left: float}> $matches Matches to return.
+	 * @return list<array<string, mixed>>
+	 */
+	private function describe( array $matches ): array {
+		// Load the returned products, then their parents, with a fixed number of queries.
+		$ids = array_column( $matches, 'product_id' );
+		_prime_post_caches( $ids );
+		_prime_post_caches( array_filter( array_map( 'wp_get_post_parent_id', $ids ) ) );
+
+		$items = array();
+
+		foreach ( $matches as $match ) {
+			$product = wc_get_product( $match['product_id'] );
+
+			if ( ! $product instanceof WC_Product ) {
+				continue; // Deleted since the match was found.
+			}
+
+			$parent_id = $product->get_parent_id();
+
+			$items[] = array(
+				'product_id'      => $product->get_id(),
+				'parent_id'       => $parent_id,
+				'sku'             => $product->get_sku(),
+				'name'            => $product->get_name(),
+				'stock_quantity'  => $match['stock_quantity'],
+				'avg_daily_sales' => $match['avg_daily_sales'],
+				'days_left'       => $match['days_left'],
+				'edit_url'        => admin_url( 'post.php?post=' . ( $parent_id ? $parent_id : $product->get_id() ) . '&action=edit' ),
+			);
+		}
+
+		return $items;
 	}
 }
