@@ -1,0 +1,23 @@
+schema: spec-driven
+
+# Project context: constraints an agent cannot infer from the code.
+context: |
+  Store Pulse for WooCommerce is a WordPress plugin (slug: store-pulse, text domain: store-pulse).
+  It answers "what needs attention in this store right now?" for AI agents (via the Abilities API
+  and the MCP Adapter), for store admins (React dashboard, later change) and as an AI digest
+  (WP AI Client, later change).
+  Platform: WordPress 7.0+, WooCommerce 10.9+, PHP 8.1+.
+  Must work with both WooCommerce order storage modes (HPOS and legacy posts) and declare HPOS compatibility.
+  Abilities in the MVP are read-only: they MUST NOT change store data.
+  Never duplicate WooCommerce core abilities (product/order CRUD, refunds, coupons, customers):
+  this plugin only adds cross-entity, business-level insights on top of store data.
+  Quality gates: WordPress Coding Standards (PHPCS), PHPStan, PHPUnit, Playwright, all run in GitHub Actions.
+  Write all artifacts in English.
+
+rules:
+  proposal:
+    - Keep proposals under 500 words
+    - Always state what is out of scope
+  tasks:
+    - Break tasks into chunks of at most 2 hours
+    - Every ability task lands its PHPUnit tests and README section in the same group

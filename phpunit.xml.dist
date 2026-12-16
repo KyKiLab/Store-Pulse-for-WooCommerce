@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<phpunit
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+	bootstrap="tests/phpunit/bootstrap.php"
+	backupGlobals="false"
+	colors="true"
+	convertErrorsToExceptions="true"
+	convertNoticesToExceptions="true"
+	convertWarningsToExceptions="true"
+	convertDeprecationsToExceptions="true"
+	failOnWarning="true"
+	failOnRisky="true"
+	defaultTestSuite="store-pulse"
+>
+	<testsuites>
+		<testsuite name="store-pulse">
+			<directory suffix="Test.php">tests/phpunit</directory>
+			<exclude>tests/phpunit/without-woocommerce</exclude>
+		</testsuite>
+		<testsuite name="without-woocommerce">
+			<directory suffix="Test.php">tests/phpunit/without-woocommerce</directory>
+		</testsuite>
+	</testsuites>
+</phpunit>

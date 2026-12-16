@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  static-analysis:
+    name: PHPCS and PHPStan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: composer
+
+      - uses: ramsey/composer-install@v3
+
+      - name: PHPCS (WordPress Coding Standards)
+        run: composer lint
+
+      - name: PHPStan
+        run: composer analyse
+
+  tests:
+    name: PHPUnit and Playwright
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: composer
+
+      - uses: ramsey/composer-install@v3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Start wp-env
+        run: npx wp-env start
+
+      - name: PHPUnit (HPOS order storage)
+        run: composer test:hpos
+
+      - name: PHPUnit (legacy order storage)
+        run: composer test:legacy
+
+      - name: PHPUnit (without WooCommerce)
+        run: composer test:no-woocommerce
+
+      - name: Playwright (Abilities REST API and MCP Adapter)
+        run: npm run test:e2e
+
+      - name: Site debug log
+        if: failure()
+        run: npx wp-env run cli -- tail -n 200 wp-content/debug.log
